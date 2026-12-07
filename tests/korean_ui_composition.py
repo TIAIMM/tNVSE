@@ -1,4 +1,4 @@
-"""Compile the tag-72 UI composition routines with stubbed game inputs.
+"""Compile the UI composition routines with stubbed game inputs.
 
 Run python tests/korean_ui_composition.py in a Win32 MSVC developer prompt.
 """
@@ -32,7 +32,6 @@ def functions(file, signatures):
 
 stubs = r'''
 #include "encoding.h"
-#include "save_level_tile_fix.h"
 
 #include <cstring>
 #include <iostream>
@@ -123,21 +122,37 @@ int main()
     haveTranslation = false;
     check(!TryTranslateEngineLockPrefix(lockMessage.c_str(), output), "lock dictionary entry required");
 
+    const auto normalize = [](const char* input) -> std::string
+    {
+        std::string storage;
+        return NormalizeUiTextFragment(input, storage);
+    };
     const std::string title = "볼트 거주자";
     const std::string title949 = "\xBA\xBC\xC6\xAE \xB0\xC5\xC1\xD6\xC0\xDA";
-    check(save_level_tile_fix::TryNormalize((level949 + "1: " + title).c_str(), output)
-        && output == level949 + "1: " + title949, "mixed save level row");
-    check(save_level_tile_fix::TryNormalize(("레벨 1: " + title).c_str(), output)
-        && output == level949 + "1: " + title949, "UTF-8 save level row");
-    check(save_level_tile_fix::TryNormalize(("Level 1: " + title).c_str(), output)
-        && output == "Level 1: " + title949, "ASCII label with UTF-8 title");
-    output = "sentinel";
-    check(!save_level_tile_fix::TryNormalize((level949 + "1: " + title949).c_str(), output)
-        && output == "sentinel", "already CP949 save row");
-    check(!save_level_tile_fix::TryNormalize((level949 + "1: " + title + "\xF0\x9F\x98\x80").c_str(), output)
-        && output == "sentinel", "save title cannot be converted without loss");
-    check(!save_level_tile_fix::TryNormalize((level949 + "12345: " + title).c_str(), output),
-        "unexpected level row format");
+    check(normalize(level949.c_str()) + "1: " + normalize(title.c_str())
+        == level949 + "1: " + title949, "save preview normalizes the title before joining it");
+    check(normalize("레벨 ") + "5: " + normalize("\xBD\xC3\xB9\xCE")
+        == level949 + "5: \xBD\xC3\xB9\xCE", "save preview with UTF-8 label and CP949 title");
+    check(normalize("[화술") + " 25/50]  " + normalize("말해 주세요")
+        == UTF8ToMultiByteStr("[화술 25/50]  말해 주세요", 949), "skill check text");
+    check(normalize("힘") + " 6 " + normalize("또는") + " " + normalize("\xC1\xF6\xB4\xC9")
+        == UTF8ToMultiByteStr("힘 6 또는 지능", 949), "perk alternative requirement");
+    check(normalize("\xBD\xBA\xC6\xBD\xC6\xD1") + " " + normalize("효과가 사라졌습니다.")
+        == normalize("\xBD\xBA\xC6\xBD\xC6\xD1") + UTF8ToMultiByteStr(" 효과가 사라졌습니다.", 949),
+        "healing effect expiry text");
+    check(normalize("당신의") + " " + normalize("\xC1\xF6\xB4\xC9") + " " + normalize("감소했습니다.")
+        == UTF8ToMultiByteStr("당신의 지능 감소했습니다.", 949), "attribute reduction notification");
+
+    const std::string skill949 = "\xC0\xC7\xC7\xD0";
+    const std::string bookPrefix = "영구 효과:";
+    check(NormalizeSkillEffectLine(bookPrefix + " " + skill949 + " +2.25", skill949.c_str(), output)
+        && output == UTF8ToMultiByteStr(bookPrefix, 949) + " " + skill949 + " +2.25",
+        "Stewie book-effect prefix with fractional bonus");
+    check(!NormalizeSkillEffectLine(bookPrefix + " " + skill949 + " +2% for 10s", skill949.c_str(), output),
+        "regular timed effect is not a book-effect line");
+    UInt32 code = 0;
+    check(TryDecodeDoubleByte("\x91\x41", code) && code == 0x9141u
+        && !TryDecodeDoubleByte("\x92 ", code), "DBCS pair and standalone quote are distinguishable");
 
     IconFont font;
     FontManager manager{{&font}};
@@ -165,7 +180,7 @@ int main()
 test_source = stubs + "\n" + "\n".join([
     functions("font/text_hooks.cpp", [
         "std::string GetDoorStructuralParticle(", "const char* SafeCString(",
-        "std::string NormalizeDoorUiPiece(", "const char* TranslateDoorPiece(",
+        "const char* TranslateDoorPiece(",
         "const char* TranslateDoorToPiece(", "std::string BuildDoorPromptCHS(",
         "std::string BuildDoorPromptKOR(",
     ]),

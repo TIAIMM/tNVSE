@@ -71,7 +71,9 @@ namespace fonthook
 	// ---- Encoding Conversion ----
 	bool TryUTF8ToMultiByteStr(std::string_view utf8, UInt32 codePage, std::string& converted);
 	std::string UTF8ToMultiByteStr(const std::string& utf8, UInt32 codePage);
-	bool TryNormalizeKoreanInventoryNotification(const char* source, std::string& converted);
+	const char* NormalizeUiTextFragment(const char* source, std::string& storage);
+	bool NormalizeInventoryMessage(const char* message, const char* label, std::string& storage);
+	bool NormalizeSkillEffectLine(std::string_view line, const char* skill, std::string& storage);
 	std::string WideToUTF8(std::wstring_view value);
 
 	// ---- Double-byte character counting ----
@@ -105,13 +107,12 @@ namespace fonthook
 	// Returns true if conversion was performed.
 	inline bool ConvertToMultiByte(const char*& pSrc, std::string& outConverted, bool hasExtraGlyphs)
 	{
-		if (!ShouldConvertUTF8(hasExtraGlyphs)) return false;
-		if (IsValidUTF8With3ByteMin(pSrc))
-		{
-			if (!TryUTF8ToMultiByteStr(pSrc, g_usingWinEncoding, outConverted)) return false;
-		}
-		else if (!TryNormalizeKoreanInventoryNotification(pSrc, outConverted))
+		if (!ShouldConvertUTF8(hasExtraGlyphs) || !IsValidUTF8With3ByteMin(pSrc))
 			return false;
+		auto converted = UTF8ToMultiByteStr(pSrc, g_usingWinEncoding);
+		if (converted.empty())
+			return false;
+		outConverted.swap(converted);
 		pSrc = outConverted.c_str();
 		return true;
 	}

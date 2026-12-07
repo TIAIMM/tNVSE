@@ -271,7 +271,8 @@ namespace fonthook
 			{
 				const char* replacementText = replacement;
 				std::string converted;
-				ConvertToMultiByte(replacementText, converted, HasRichTextExtraGlyphs());
+				if (HasRichTextExtraGlyphs())
+					replacementText = NormalizeUiTextFragment(replacementText, converted);
 				arOut += replacementText;
 			}
 			else

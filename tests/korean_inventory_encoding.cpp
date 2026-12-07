@@ -24,21 +24,14 @@ namespace
         }
     }
 
-    void CheckConversion(const std::string& input, const std::string& expected, const char* label)
+    std::string Compose(const char* first, const char* second)
     {
-        const char* text = input.c_str();
-        std::string output;
-        Check(fonthook::ConvertToMultiByte(text, output, true) &&
-            text == output.c_str() && output == expected, label);
+        std::string encodedFirst;
+        std::string encodedSecond;
+        return std::string(fonthook::NormalizeUiTextFragment(first, encodedFirst))
+            + fonthook::NormalizeUiTextFragment(second, encodedSecond);
     }
 
-    void CheckUnchanged(const std::string& input, const char* label, bool hasExtraGlyphs = true)
-    {
-        const char* text = input.c_str();
-        std::string output = "sentinel";
-        Check(!fonthook::ConvertToMultiByte(text, output, hasExtraGlyphs) &&
-            text == input.c_str() && output == "sentinel", label);
-    }
 }
 
 int main()
@@ -52,31 +45,45 @@ int main()
 
     Check(!fonthook::IsValidUTF8With3ByteMin((unequipped + itemUtf8).c_str()),
         "mixed notification is rejected by whole-string UTF-8 detection");
-    CheckConversion(itemUtf8 + added, itemCp949 + added, "added");
-    CheckConversion(itemUtf8 + removed, itemCp949 + removed, "removed");
-    CheckConversion(equipped + itemUtf8, equipped + itemCp949, "equipped");
-    CheckConversion(unequipped + itemUtf8, unequipped + itemCp949, "unequipped");
-    CheckConversion(itemUtf8 + " 추가됨", itemCp949 + added, "all UTF-8");
+    Check(Compose(itemUtf8.c_str(), added.c_str()) == itemCp949 + added, "added");
+    Check(Compose(itemUtf8.c_str(), removed.c_str()) == itemCp949 + removed, "removed");
+    Check(Compose(equipped.c_str(), itemUtf8.c_str()) == equipped + itemCp949, "equipped");
+    Check(Compose(unequipped.c_str(), itemUtf8.c_str()) == unequipped + itemCp949, "unequipped");
+    Check(Compose(itemUtf8.c_str(), " 추가됨") == itemCp949 + added, "both fragments UTF-8");
+    Check(Compose(itemUtf8.c_str(), " \xC1\xA6\xB0\xC5") == itemCp949 + " \xC1\xA6\xB0\xC5",
+        "custom inventory wording");
+    Check(Compose(itemCp949.c_str(), added.c_str()) == itemCp949 + added, "all CP949 suffix");
+    Check(Compose(unequipped.c_str(), itemCp949.c_str()) == unequipped + itemCp949, "all CP949 prefix");
+    Check(Compose("11 .357", removed.c_str()) == "11 .357" + removed, "ASCII item");
 
-    CheckUnchanged(itemCp949 + added, "all CP949 suffix");
-    CheckUnchanged(unequipped + itemCp949, "all CP949 prefix");
-    CheckUnchanged("11 .357" + removed, "ASCII item");
-    CheckUnchanged(unequipped, "missing item");
-    CheckUnchanged(itemUtf8 + added + " trailing text", "suffix must be at the end");
-    CheckUnchanged(itemUtf8 + " \xC1\xA6\xB0\xC5", "unrecognized CP949 suffix");
-    CheckUnchanged(unequipped + itemUtf8 + "\xF0\x9F\x98\x80", "unrepresentable character");
-    CheckUnchanged(equipped + itemUtf8 + "\xED\xA0\x80", "invalid UTF-8 surrogate");
-    CheckUnchanged(itemUtf8 + "\xC2\xA0" + added, "no best-fit conversion");
+    const std::string dualValidName = "\xEC\xB4\x9D\xEC\x95\x8C";
+    Check(MultiByteToWideChar(949, MB_ERR_INVALID_CHARS,
+        dualValidName.c_str(), -1, nullptr, 0) != 0
+        && fonthook::IsValidUTF8With3ByteMin(dualValidName.c_str()), "dual-valid fixture");
+    Check(Compose(dualValidName.c_str(), added.c_str()) == dualValidName + added,
+        "dual-valid CP949 name keeps its original bytes");
 
-    CheckUnchanged(unequipped + itemUtf8, "requires extra glyphs", false);
+    std::string recovered;
+    Check(fonthook::NormalizeInventoryMessage((itemUtf8 + added).c_str(), added.c_str() + 1, recovered)
+        && recovered == itemCp949 + added, "plugin pickup after the live label is known");
+    Check(fonthook::NormalizeInventoryMessage((unequipped + itemUtf8).c_str(), unequipped.c_str(), recovered)
+        && recovered == unequipped + itemCp949, "plugin unequip with a separator inside the setting");
+    Check(!fonthook::NormalizeInventoryMessage((dualValidName + added).c_str(), added.c_str() + 1, recovered),
+        "HUD fallback preserves a valid CP949 notification");
+    Check(!fonthook::NormalizeInventoryMessage((itemUtf8 + added).c_str(), "different setting", recovered),
+        "HUD fallback observes the live label");
+
+    const auto invalidName = itemUtf8 + "\xED\xA0\x80";
+    Check(Compose(unequipped.c_str(), invalidName.c_str()) == unequipped + invalidName,
+        "invalid Unicode is not reinterpreted");
+
     g_bEnableUTF8 = false;
-    CheckUnchanged(unequipped + itemUtf8, "UTF-8 disabled");
+    Check(Compose(unequipped.c_str(), itemUtf8.c_str()) == unequipped + itemUtf8, "UTF-8 disabled");
     g_bEnableUTF8 = true;
-    g_uiEncoding = 1;
-    g_usingWinEncoding = 936;
-    CheckUnchanged(unequipped + itemUtf8, "different code page");
+    g_bEnableMultibyteFontHook = false;
+    Check(Compose(unequipped.c_str(), itemUtf8.c_str()) == unequipped + itemUtf8, "multibyte hooks disabled");
 
     if (failures == 0)
-        std::cout << "18 Korean inventory encoding checks passed.\n";
+        std::cout << "19 Korean inventory encoding checks passed.\n";
     return failures != 0;
 }

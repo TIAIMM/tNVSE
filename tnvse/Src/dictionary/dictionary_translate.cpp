@@ -2119,10 +2119,10 @@ namespace fonthook
 		if (!TryTranslateExactText(std::string(prefix), head, 0)) return false;
 		const char* label = head.c_str();
 		std::string convertedLabel;
-		ConvertToMultiByte(label, convertedLabel, true);
+		label = NormalizeUiTextFragment(label, convertedLabel);
 		const char* tail = source + prefix.size();
 		std::string converted;
-		ConvertToMultiByte(tail, converted, true);
+		tail = NormalizeUiTextFragment(tail, converted);
 		translated = label;
 		translated += tail;
 		return true;

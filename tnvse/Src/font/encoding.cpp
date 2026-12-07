@@ -2,7 +2,6 @@
 #include "font_multibyte_prewarm_policy.h"
 #include "load_config.h"
 
-#include <algorithm>
 #include <limits>
 
 namespace fonthook
@@ -240,57 +239,95 @@ namespace fonthook
 		return true;
 	}
 
-	namespace
+	// At composition sites, an independently valid code-page fragment must
+	// remain intact even if the same bytes are also legal UTF-8.
+	const char* NormalizeUiTextFragment(const char* source, std::string& storage)
 	{
-		bool TryConvertInventoryItemToUhc(std::string_view item, std::string& converted)
-		{
-			// As with the normal UTF-8 path, ASCII and two-byte-only text do not
-			// provide enough evidence to reinterpret an item-name fragment.
-			return std::any_of(item.begin(), item.end(), [](unsigned char c) { return c >= 0xE0; })
-				&& TryUTF8ToMultiByteStr(item, static_cast<UInt32>(CodePage::UHC), converted);
-		}
+		if (!ShouldConvertUTF8(g_bEnableMultibyteFontHook)
+			|| !IsValidUTF8With3ByteMin(source))
+			return source;
+		if (MultiByteToWideChar(g_usingWinEncoding, MB_ERR_INVALID_CHARS,
+			source, -1, nullptr, 0))
+			return source;
+
+		if (!TryUTF8ToMultiByteStr(source, g_usingWinEncoding, storage))
+			storage = UTF8ToMultiByteStr(source, g_usingWinEncoding);
+		return storage.empty() ? source : storage.c_str();
 	}
 
-	bool TryNormalizeKoreanInventoryNotification(const char* source, std::string& converted)
+
+	// Plugins may build an inventory message outside the retail formatters. The
+	// live setting is an anchor only when the complete message is not valid in
+	// the configured code page and both sides are still identifiable.
+	bool NormalizeInventoryMessage(const char* message, const char* label, std::string& storage)
 	{
-		if (!source || g_usingWinEncoding != static_cast<UInt32>(CodePage::UHC))
+		if (!message || !label || !*label)
+			return false;
+		const std::string_view text(message);
+		const std::string_view marker(label);
+		const auto isSeparator = [](char byte)
+		{
+			return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+		};
+		const auto suffixStart = [&](std::string_view candidate)
+		{
+			if (candidate.size() <= marker.size() || !candidate.ends_with(marker))
+				return text.npos;
+			const auto start = candidate.size() - marker.size();
+			return isSeparator(marker.front()) || isSeparator(candidate[start - 1])
+				? start : text.npos;
+		};
+
+		size_t split = suffixStart(text);
+		if (split == text.npos && text.ends_with('.'))
+			split = suffixStart(text.substr(0, text.size() - 1));
+		if (split == text.npos && text.size() > marker.size() && text.starts_with(marker)
+			&& (isSeparator(marker.back()) || isSeparator(text[marker.size()])))
+			split = marker.size();
+		if (split == text.npos || MultiByteToWideChar(g_usingWinEncoding, MB_ERR_INVALID_CHARS,
+			message, -1, nullptr, 0))
 			return false;
 
-		// These exact Korean GMST fragments identify the boundary after the game
-		// has concatenated a CP949 notification with a UTF-8 item name.
-		constexpr std::string_view suffixes[] = {
-			" \xC3\xDF\xB0\xA1\xB5\xCA", // sAddItemtoInventory
-			" \xC1\xA6\xB0\xC5\xB5\xCA"  // sRemoveItemfromInventory
-		};
-		constexpr std::string_view prefixes[] = {
-			"\xC0\xE5\xC2\xF8\xB5\xC7\xBE\xFA\xBD\xC0\xB4\xCF\xB4\xD9. : ", // sEquipItemOnPlayer
-			"\xC0\xE5\xC2\xF8\xC7\xD8\xC1\xA6 \xB5\xC7\xBE\xFA\xBD\xC0\xB4\xCF\xB4\xD9. : " // sUnequipItemOnPlayer
-		};
-		const std::string_view text(source);
-		std::string item;
-		for (const auto suffix : suffixes)
-		{
-			if (!text.ends_with(suffix))
-				continue;
-			if (TryConvertInventoryItemToUhc(text.substr(0, text.size() - suffix.size()), item))
-			{
-				item.append(suffix);
-				converted.swap(item);
-				return true;
-			}
-		}
-		for (const auto prefix : prefixes)
-		{
-			if (!text.starts_with(prefix))
-				continue;
-			if (TryConvertInventoryItemToUhc(text.substr(prefix.size()), item))
-			{
-				item.insert(0, prefix);
-				converted.swap(item);
-				return true;
-			}
-		}
-		return false;
+		const std::string first(text.substr(0, split));
+		const char* second = message + split;
+		std::string firstStorage;
+		std::string secondStorage;
+		const auto convertedFirst = NormalizeUiTextFragment(first.c_str(), firstStorage);
+		const auto convertedSecond = NormalizeUiTextFragment(second, secondStorage);
+		if (convertedFirst == first.c_str() && convertedSecond == second)
+			return false;
+		storage = convertedFirst;
+		storage += convertedSecond;
+		return true;
+	}
+
+	bool NormalizeSkillEffectLine(std::string_view line, const char* skill, std::string& storage)
+	{
+		if (!skill || !*skill)
+			return false;
+		const auto plus = line.rfind(" +");
+		if (plus == line.npos)
+			return false;
+		const auto amount = line.substr(plus + 2);
+		if (amount.empty() || amount.find_first_not_of("0123456789.") != amount.npos)
+			return false;
+		const std::string_view label(skill);
+		const auto words = line.substr(0, plus);
+		if (words.size() <= label.size() || !words.ends_with(label)
+			|| words[words.size() - label.size() - 1] != ' ')
+			return false;
+
+		const std::string prefix(words.substr(0, words.size() - label.size()));
+		std::string encodedPrefix;
+		std::string encodedSkill;
+		const char* normalizedPrefix = NormalizeUiTextFragment(prefix.c_str(), encodedPrefix);
+		const char* normalizedSkill = NormalizeUiTextFragment(skill, encodedSkill);
+		if (normalizedPrefix == prefix.c_str() && normalizedSkill == skill)
+			return false;
+		storage = normalizedPrefix;
+		storage += normalizedSkill;
+		storage += line.substr(plus);
+		return true;
 	}
 
 	std::string UTF8ToMultiByteStr(const std::string& utf8, UInt32 codePage)

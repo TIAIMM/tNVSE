@@ -34,11 +34,19 @@ int main()
 		"preserve legacy detection for ASCII and two-byte text");
 	for (const char* input : { "한글\xF0\x9F\x98\x80", "한글\xC2\xA0" })
 	{
-		text = input;
 		output = "unchanged";
-		check(!fonthook::ConvertToMultiByte(text, output, true) && text == input && output == "unchanged",
-			"preserve text on default or best-fit mapping");
+		check(!fonthook::TryUTF8ToMultiByteStr(input, 949, output) && output == "unchanged",
+			"lossless conversion rejects default and best-fit mapping");
 	}
+
+	g_uiEncoding = 1;
+	g_usingWinEncoding = 936;
+	text = "\xE4\xB8\xAD\xC2\xA0\xE6\x96\x87";
+	check(fonthook::ConvertToMultiByte(text, output, true) && output == "\xD6\xD0?\xCE\xC4",
+		"shared conversion keeps CP936 text around an unmappable space");
+	text = "\xE4\xB8\xAD\xF0\x9F\x98\x80\xE6\x96\x87";
+	check(fonthook::ConvertToMultiByte(text, output, true) && output == "\xD6\xD0??\xCE\xC4",
+		"shared conversion keeps CP936 text around an unmappable supplementary character");
 
 	SYSTEM_INFO info{};
 	GetSystemInfo(&info);
@@ -61,6 +69,6 @@ int main()
 		VirtualFree(pages, 0, MEM_RELEASE);
 
 	if (!failures)
-		std::cout << "11 strict UTF-8 checks passed.\n";
+		std::cout << "13 UTF-8 checks passed.\n";
 	return failures != 0;
 }

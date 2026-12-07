@@ -109,8 +109,8 @@ namespace fonthook
 						escapeSeqSizeDiff = postEscapeTextLen - totalEscapeSeqLen;
 					}
 				}
-				else if (ConvertToMultiByte(replacementText, converted,
-					GetExtraGlyphs(font->iFontNum) != nullptr))
+				else if (GetExtraGlyphs(font->iFontNum)
+					&& (replacementText = NormalizeUiTextFragment(replacementText, converted)) != parsedTextBuffer)
 				{
 					postEscapeTextLen = static_cast<UInt32>(converted.size());
 					escapeSeqSizeDiff = postEscapeTextLen - totalEscapeSeqLen;
