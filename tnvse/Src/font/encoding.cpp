@@ -2,6 +2,8 @@
 #include "font_multibyte_prewarm_policy.h"
 #include "load_config.h"
 
+#include <limits>
+
 namespace fonthook
 {
 	bool IsDbcsCodePage(UInt32 codePage)
@@ -170,18 +172,19 @@ namespace fonthook
 			}
 			else if (*p < 0xF0)
 			{
-				UInt8 c2 = p[1], c3 = p[2];
-				if ((c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80)
+				const UInt8 c2 = p[1];
+				if (!IsUTF8Trail(c2) || (*p == 0xE0 && c2 < 0xA0)
+					|| (*p == 0xED && c2 >= 0xA0) || !IsUTF8Trail(p[2]))
 					return false;
 				has3ByteOrMore = true;
 				p += 3;
 			}
 			else if (*p < 0xF5)
 			{
-				UInt8 c2 = p[1], c3 = p[2], c4 = p[3];
-				if ((c2 & 0xC0) != 0x80 ||
-					(c3 & 0xC0) != 0x80 ||
-					(c4 & 0xC0) != 0x80)
+				const UInt8 c2 = p[1];
+				if (!IsUTF8Trail(c2) || (*p == 0xF0 && c2 < 0x90)
+					|| (*p == 0xF4 && c2 > 0x8F)
+					|| !IsUTF8Trail(p[2]) || !IsUTF8Trail(p[3]))
 					return false;
 				has3ByteOrMore = true;
 				p += 4;
@@ -196,6 +199,137 @@ namespace fonthook
 	}
 
 	// ===================== Encoding Conversion =====================
+	bool TryUTF8ToMultiByteStr(std::string_view utf8, UInt32 codePage,
+		std::string& converted)
+	{
+		if (utf8.empty() || utf8.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+			return false;
+
+		const int byteCount = static_cast<int>(utf8.size());
+		const int wideCount = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+			utf8.data(), byteCount, nullptr, 0);
+		if (!wideCount)
+			return false;
+		std::wstring wide(wideCount, L'\0');
+		if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+			utf8.data(), byteCount, wide.data(), wideCount))
+			return false;
+
+		if (codePage == CP_UTF8)
+		{
+			converted.assign(utf8);
+			return true;
+		}
+
+		BOOL usedDefault = FALSE;
+		const int encodedCount = WideCharToMultiByte(codePage, WC_NO_BEST_FIT_CHARS,
+			wide.data(), wideCount, nullptr, 0, nullptr, &usedDefault);
+		if (!encodedCount || usedDefault)
+			return false;
+		std::string encoded(encodedCount, '\0');
+		if (!WideCharToMultiByte(codePage, WC_NO_BEST_FIT_CHARS,
+			wide.data(), wideCount, encoded.data(), encodedCount, nullptr, &usedDefault) || usedDefault)
+			return false;
+
+		std::wstring roundTrip(wideCount, L'\0');
+		if (MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS,
+			encoded.data(), encodedCount, roundTrip.data(), wideCount) != wideCount || roundTrip != wide)
+			return false;
+		converted.swap(encoded);
+		return true;
+	}
+
+	// At composition sites, an independently valid code-page fragment must
+	// remain intact even if the same bytes are also legal UTF-8.
+	const char* NormalizeUiTextFragment(const char* source, std::string& storage)
+	{
+		if (!ShouldConvertUTF8(g_bEnableMultibyteFontHook)
+			|| !IsValidUTF8With3ByteMin(source))
+			return source;
+		if (MultiByteToWideChar(g_usingWinEncoding, MB_ERR_INVALID_CHARS,
+			source, -1, nullptr, 0))
+			return source;
+
+		if (!TryUTF8ToMultiByteStr(source, g_usingWinEncoding, storage))
+			storage = UTF8ToMultiByteStr(source, g_usingWinEncoding);
+		return storage.empty() ? source : storage.c_str();
+	}
+
+
+	// Plugins may build an inventory message outside the retail formatters. The
+	// live setting is an anchor only when the complete message is not valid in
+	// the configured code page and both sides are still identifiable.
+	bool NormalizeInventoryMessage(const char* message, const char* label, std::string& storage)
+	{
+		if (!message || !label || !*label)
+			return false;
+		const std::string_view text(message);
+		const std::string_view marker(label);
+		const auto isSeparator = [](char byte)
+		{
+			return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+		};
+		const auto suffixStart = [&](std::string_view candidate)
+		{
+			if (candidate.size() <= marker.size() || !candidate.ends_with(marker))
+				return text.npos;
+			const auto start = candidate.size() - marker.size();
+			return isSeparator(marker.front()) || isSeparator(candidate[start - 1])
+				? start : text.npos;
+		};
+
+		size_t split = suffixStart(text);
+		if (split == text.npos && text.ends_with('.'))
+			split = suffixStart(text.substr(0, text.size() - 1));
+		if (split == text.npos && text.size() > marker.size() && text.starts_with(marker)
+			&& (isSeparator(marker.back()) || isSeparator(text[marker.size()])))
+			split = marker.size();
+		if (split == text.npos || MultiByteToWideChar(g_usingWinEncoding, MB_ERR_INVALID_CHARS,
+			message, -1, nullptr, 0))
+			return false;
+
+		const std::string first(text.substr(0, split));
+		const char* second = message + split;
+		std::string firstStorage;
+		std::string secondStorage;
+		const auto convertedFirst = NormalizeUiTextFragment(first.c_str(), firstStorage);
+		const auto convertedSecond = NormalizeUiTextFragment(second, secondStorage);
+		if (convertedFirst == first.c_str() && convertedSecond == second)
+			return false;
+		storage = convertedFirst;
+		storage += convertedSecond;
+		return true;
+	}
+
+	bool NormalizeSkillEffectLine(std::string_view line, const char* skill, std::string& storage)
+	{
+		if (!skill || !*skill)
+			return false;
+		const auto plus = line.rfind(" +");
+		if (plus == line.npos)
+			return false;
+		const auto amount = line.substr(plus + 2);
+		if (amount.empty() || amount.find_first_not_of("0123456789.") != amount.npos)
+			return false;
+		const std::string_view label(skill);
+		const auto words = line.substr(0, plus);
+		if (words.size() <= label.size() || !words.ends_with(label)
+			|| words[words.size() - label.size() - 1] != ' ')
+			return false;
+
+		const std::string prefix(words.substr(0, words.size() - label.size()));
+		std::string encodedPrefix;
+		std::string encodedSkill;
+		const char* normalizedPrefix = NormalizeUiTextFragment(prefix.c_str(), encodedPrefix);
+		const char* normalizedSkill = NormalizeUiTextFragment(skill, encodedSkill);
+		if (normalizedPrefix == prefix.c_str() && normalizedSkill == skill)
+			return false;
+		storage = normalizedPrefix;
+		storage += normalizedSkill;
+		storage += line.substr(plus);
+		return true;
+	}
+
 	std::string UTF8ToMultiByteStr(const std::string& utf8, UInt32 codePage)
 	{
 		const int wideCharacterCount = MultiByteToWideChar(CP_UTF8, 0,

@@ -799,6 +799,7 @@ namespace fonthook
 		constexpr SIZE_T kRetailLoadingMenuInstance = 0x011DA0C0;
 		using TileTextMakeNodeFn = NiNode* (__thiscall*)(TileText*);
 		TileTextMakeNodeFn s_tileTextMakeNode = nullptr;
+
 		thread_local UInt32 s_effectSuppressionDepth = 0;
 		thread_local UInt32 s_vuiProxyMeasureOnlyDepth = 0;
 		Font* ResolveVuiEffectProxyFont(TileText* tile)

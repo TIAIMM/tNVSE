@@ -109,6 +109,13 @@ namespace fonthook
 			const char* to = translatePieces ? TranslateDoorToPiece(sTo, sConvertedStructuralParticle, usedStructuralParticleFallback) : SafeCString(sTo);
 			const char* cellName = translatePieces ? TranslateDoorPiece(sCellName, translatedCellName) : SafeCString(sCellName);
 
+			std::string encodedDst;
+			std::string encodedTo;
+			std::string encodedCell;
+			dst = NormalizeUiTextFragment(dst, encodedDst);
+			to = NormalizeUiTextFragment(to, encodedTo);
+			cellName = NormalizeUiTextFragment(cellName, encodedCell);
+
 			std::string prompt;
 			if (usedStructuralParticleFallback)
 			{
@@ -137,6 +144,13 @@ namespace fonthook
 			const char* dst = translatePieces ? TranslateDoorPiece(sDst, translatedDst) : SafeCString(sDst);
 			const char* to = translatePieces ? TranslateDoorToPiece(sTo, sConvertedStructuralParticle, usedStructuralParticleFallback) : SafeCString(sTo);
 			const char* cellName = translatePieces ? TranslateDoorPiece(sCellName, translatedCellName) : SafeCString(sCellName);
+
+			std::string encodedDst;
+			std::string encodedTo;
+			std::string encodedCell;
+			dst = NormalizeUiTextFragment(dst, encodedDst);
+			to = NormalizeUiTextFragment(to, encodedTo);
+			cellName = NormalizeUiTextFragment(cellName, encodedCell);
 
 			std::string prompt = cellName;
 			if (usedStructuralParticleFallback)

@@ -19,6 +19,7 @@
 #include "plugin_dependencies.h"
 #include "save_display_name.h"
 #include "tianmiao_conflict.h"
+#include "ui_text_composition.h"
 
 #include <cstdint>
 #include <vector>
@@ -266,6 +267,7 @@ void MessageHandler(NVSEMessagingInterface::Message* const g_msg)
 	}
 	if (g_msg && g_msg->type == NVSEMessagingInterface::kMessage_DeferredInit)
 	{
+		fonthook::InstallUiTextCompositionHooks();
 		fonthook::dependencies::ShowExternalPluginDependencyWarnings();
 		if (fonthook::AreFreeTypeFontHooksInstalled())
 		{
